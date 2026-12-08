@@ -1,10 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react'
 import {
   Check,
   Copy,
   Download,
   Eye,
   EyeOff,
+  FileUp,
+  FolderUp,
+  HardDrive,
   KeyRound,
   LogIn,
   LogOut,
@@ -19,6 +30,15 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react'
+import { ShareMessageCard } from './components/ShareMessageCard.tsx'
+import {
+  extractFilesFromDataTransfer,
+  fileTransfer,
+  formatByteSize,
+  isFileSystemAccessSupported,
+  type FileTransferTask,
+  type FolderDownloadBatch,
+} from './services/fileTransfer.ts'
 import {
   AVATAR_COLOR_PALETTE,
   createLocalIdentity,
@@ -33,6 +53,7 @@ import type {
   LocalIdentity,
   PeerIdentity,
   RoomConnectionState,
+  ShareTreeManifest,
 } from './types/protocol.ts'
 
 function formatTime(timestamp: number): string {
@@ -110,12 +131,26 @@ function App() {
   const [peers, setPeers] = useState<PeerIdentity[]>(() => p2pRoom.getPeers())
   const [messages, setMessages] = useState<ChatMessage[]>(() => p2pRoom.getMessages())
 
-  // 聊天输入状态
+  // 聊天与文件传输状态
   const [draftMessage, setDraftMessage] = useState('')
   const [sendingMessage, setSendingMessage] = useState(false)
+  const [sharingFiles, setSharingFiles] = useState(false)
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+  const [manifests, setManifests] = useState<ShareTreeManifest[]>(() =>
+    fileTransfer.getManifests(),
+  )
+  const [transferTasks, setTransferTasks] = useState<FileTransferTask[]>(() =>
+    fileTransfer.getTasks(),
+  )
+  const [folderBatches, setFolderBatches] = useState<FolderDownloadBatch[]>(() =>
+    fileTransfer.getFolderBatches(),
+  )
 
   const messageEndRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const shareFileInputRef = useRef<HTMLInputElement | null>(null)
+  const shareFolderInputRef = useRef<HTMLInputElement | null>(null)
+  const dragDepthRef = useRef(0)
 
   const exportedKeyJson = useMemo(() => {
     if (!identity) return ''
@@ -125,6 +160,24 @@ function App() {
       return ''
     }
   }, [identity])
+
+  const manifestsById = useMemo(() => {
+    const map = new Map<string, ShareTreeManifest>()
+    for (const manifest of manifests) {
+      map.set(manifest.shareId, manifest)
+    }
+    return map
+  }, [manifests])
+
+  const fsAccessSupported = useMemo(() => isFileSystemAccessSupported(), [])
+
+  const activeTransferCount = useMemo(
+    () =>
+      transferTasks.filter(
+        (task) => task.status === 'waiting' || task.status === 'transferring',
+      ).length,
+    [transferTasks],
+  )
 
   const isInRoom = connectionState.status !== 'idle' && connectionState.roomId !== null
   const statusBadge = getStatusBadge(connectionState.status)
@@ -156,17 +209,31 @@ function App() {
     }
   }, [])
 
-  // 订阅 P2P 房间状态、在线成员与群聊消息
+  // 订阅 P2P 房间状态、在线成员、群聊消息与文件传输状态
   useEffect(() => {
     const unsubConn = p2pRoom.onConnectionStateChange(setConnectionState)
     const unsubPeers = p2pRoom.onPeersChange(setPeers)
     const unsubMsgs = p2pRoom.onMessagesChange(setMessages)
+    const unsubManifests = fileTransfer.onManifestsChange(setManifests)
+    const unsubTasks = fileTransfer.onTasksChange(setTransferTasks)
+    const unsubBatches = fileTransfer.onBatchesChange(setFolderBatches)
 
     return () => {
       unsubConn()
       unsubPeers()
       unsubMsgs()
+      unsubManifests()
+      unsubTasks()
+      unsubBatches()
     }
+  }, [])
+
+  // 为文件夹选择 input 设置 webkitdirectory 属性（避免非标准 JSX 属性类型冲突）
+  useEffect(() => {
+    const folderInput = shareFolderInputRef.current
+    if (!folderInput) return
+    folderInput.setAttribute('webkitdirectory', '')
+    folderInput.setAttribute('directory', '')
   }, [])
 
   // 收到或发送新消息时自动滚至底部
@@ -325,6 +392,107 @@ function App() {
     if (!isInRoom) return
     await p2pRoom.requestHistorySync()
     showToast('success', '已向在线成员发起历史消息同步请求')
+  }
+
+  async function handleShareSelectedFiles(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0 || !isInRoom || sharingFiles) return
+    setSharingFiles(true)
+    try {
+      const manifest = await fileTransfer.shareFiles(fileList)
+      const label =
+        manifest.root.type === 'directory'
+          ? `文件夹「${manifest.rootName}」（${manifest.totalFiles} 个文件，${formatByteSize(manifest.totalBytes)}）`
+          : `文件「${manifest.rootName}」（${formatByteSize(manifest.totalBytes)}）`
+      showToast('success', `已广播${label}目录元数据，群成员可按需拉取直传`)
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    } finally {
+      setSharingFiles(false)
+    }
+  }
+
+  function handleDragEnter(e: DragEvent<HTMLElement>) {
+    if (!isInRoom) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current += 1
+    setIsDraggingFiles(true)
+  }
+
+  function handleDragOver(e: DragEvent<HTMLElement>) {
+    if (!isInRoom) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+
+  function handleDragLeave(e: DragEvent<HTMLElement>) {
+    if (!isInRoom) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFiles(false)
+    }
+  }
+
+  async function handleDropFiles(e: DragEvent<HTMLElement>) {
+    if (!isInRoom) return
+    e.preventDefault()
+    e.stopPropagation()
+    dragDepthRef.current = 0
+    setIsDraggingFiles(false)
+
+    if (sharingFiles) return
+    setSharingFiles(true)
+    try {
+      const extracted = await extractFilesFromDataTransfer(e.dataTransfer)
+      if (extracted.length === 0) return
+      const manifest = await fileTransfer.shareFiles(extracted)
+      const label =
+        manifest.root.type === 'directory'
+          ? `文件夹「${manifest.rootName}」（${manifest.totalFiles} 个文件，${formatByteSize(manifest.totalBytes)}）`
+          : `文件「${manifest.rootName}」（${formatByteSize(manifest.totalBytes)}）`
+      showToast('success', `已通过拖拽共享${label}`)
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    } finally {
+      setSharingFiles(false)
+    }
+  }
+
+  async function handleDownloadFile(shareId: string, fileId: string) {
+    try {
+      const task = await fileTransfer.downloadFile(shareId, fileId)
+      if (!task) return // 用户在系统保存弹窗中取消
+      showToast(
+        'success',
+        `开始 P2P 拉取「${task.fileName}」（${task.storageMode === 'fs-stream' ? '硬盘流式直写' : 'Blob 降级模式'}）`,
+      )
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  async function handleDownloadFolder(shareId: string, directoryNodeId?: string) {
+    try {
+      const batch = await fileTransfer.downloadFolder(shareId, directoryNodeId)
+      if (!batch) return // 用户取消了目录选择
+      showToast(
+        'success',
+        `开始批量拉取文件夹「${batch.folderName}」（共 ${batch.totalFiles} 个文件，${batch.storageMode === 'fs-stream' ? '目录流式直写' : '逐文件 Blob 降级'}）`,
+      )
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  function handleCancelTransfer(transferId: string) {
+    fileTransfer.cancelTransfer(transferId)
+  }
+
+  function handleCancelBatch(batchId: string) {
+    fileTransfer.cancelFolderBatch(batchId)
   }
 
   return (
@@ -742,8 +910,23 @@ function App() {
           </section>
         </aside>
 
-        {/* 右侧主区：群聊留言板 */}
-        <main className="flex min-h-0 flex-1 flex-col bg-white">
+        {/* 右侧主区：群聊留言板与文件直传工作区 */}
+        <main
+          className="relative flex min-h-0 flex-1 flex-col bg-white"
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={(e) => void handleDropFiles(e)}
+        >
+          {isDraggingFiles && isInRoom && (
+            <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-50/90 text-emerald-800 backdrop-blur-xs">
+              <FolderUp className="mb-2 h-10 w-10 text-emerald-600" />
+              <p className="text-sm font-semibold">松开即可向群组分享文件或文件夹</p>
+              <p className="mt-1 text-xs text-emerald-700">
+                仅解析轻量目录树元数据，绝不预读文件内容（支持 20GB+）
+              </p>
+            </div>
+          )}
           {/* 房间信息顶栏 */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3">
             <div className="min-w-0">
@@ -826,6 +1009,21 @@ function App() {
               <div className="space-y-3">
                 {messages.map((msg) => {
                   const isSelf = identity?.id === msg.senderId
+                  const manifest =
+                    msg.kind === 'share' && msg.shareTreeId
+                      ? manifestsById.get(msg.shareTreeId)
+                      : undefined
+                  const isShareSelf =
+                    isSelf || (manifest ? fileTransfer.isLocalShare(manifest.shareId) : false)
+                  const isShareOwnerOnline = manifest
+                    ? !isShareSelf &&
+                      (fileTransfer.isShareAvailableFromPeer(manifest.shareId) ||
+                        peers.some(
+                          (peer) =>
+                            peer.peerId === manifest.ownerPeerId || peer.id === manifest.ownerId,
+                        ))
+                    : false
+
                   return (
                     <div
                       key={msg.id}
@@ -840,7 +1038,7 @@ function App() {
                       </div>
 
                       <div
-                        className={`flex max-w-[75%] flex-col ${
+                        className={`flex max-w-[82%] flex-col ${
                           isSelf ? 'items-end' : 'items-start'
                         }`}
                       >
@@ -859,15 +1057,34 @@ function App() {
                           </span>
                         </div>
 
-                        <div
-                          className={`rounded-2xl px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs ${
-                            isSelf
-                              ? 'rounded-tr-sm bg-emerald-600 text-white'
-                              : 'rounded-tl-sm border border-neutral-200 bg-white text-neutral-900'
-                          }`}
-                        >
-                          {msg.content}
-                        </div>
+                        {msg.kind === 'share' ? (
+                          <ShareMessageCard
+                            message={msg}
+                            manifest={manifest}
+                            isSelf={isShareSelf}
+                            isOwnerOnline={isShareOwnerOnline}
+                            tasks={transferTasks}
+                            batches={folderBatches}
+                            onDownloadFile={(shareId, fileId) =>
+                              void handleDownloadFile(shareId, fileId)
+                            }
+                            onDownloadFolder={(shareId, dirId) =>
+                              void handleDownloadFolder(shareId, dirId)
+                            }
+                            onCancelTransfer={handleCancelTransfer}
+                            onCancelBatch={handleCancelBatch}
+                          />
+                        ) : (
+                          <div
+                            className={`rounded-2xl px-3.5 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap shadow-xs ${
+                              isSelf
+                                ? 'rounded-tr-sm bg-emerald-600 text-white'
+                                : 'rounded-tl-sm border border-neutral-200 bg-white text-neutral-900'
+                            }`}
+                          >
+                            {msg.content}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )
@@ -877,11 +1094,78 @@ function App() {
             )}
           </div>
 
-          {/* 底部消息发送框 */}
+          {/* 底部文件分享工具条与消息发送框 */}
           <form
             onSubmit={handleSendSubmit}
-            className="shrink-0 border-t border-neutral-200 bg-white p-3"
+            className="shrink-0 border-t border-neutral-200 bg-white px-3 pt-2 pb-3"
           >
+            {/* 隐藏的文件与文件夹选择器 */}
+            <input
+              ref={shareFileInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleShareSelectedFiles(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            <input
+              ref={shareFolderInputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleShareSelectedFiles(e.target.files)
+                e.target.value = ''
+              }}
+            />
+
+            {/* 文件/文件夹直传测试工具栏 */}
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!isInRoom || sharingFiles}
+                  onClick={() => shareFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:border-emerald-300 hover:bg-emerald-50/60 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  title="选择一个或多个文件分享到群聊（不预读内容，支持 20GB+）"
+                >
+                  <FileUp className="h-3.5 w-3.5 text-emerald-600" />
+                  {sharingFiles ? '解析中...' : '选择文件'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!isInRoom || sharingFiles}
+                  onClick={() => shareFolderInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:border-amber-300 hover:bg-amber-50/60 hover:text-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  title="选择整个文件夹生成目录树分享到群聊（零内存预读）"
+                >
+                  <FolderUp className="h-3.5 w-3.5 text-amber-600" />
+                  {sharingFiles ? '解析中...' : '选择文件夹'}
+                </button>
+
+                {activeTransferCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                    进行中传输：{activeTransferCount}
+                  </span>
+                )}
+              </div>
+
+              <span
+                className="inline-flex items-center gap-1 text-[11px] text-neutral-400"
+                title={
+                  fsAccessSupported
+                    ? '浏览器支持 File System Access API，下载时直接流式写入硬盘，支持 20GB+ 大文件零内存堆积'
+                    : '当前浏览器不支持 showSaveFilePicker，下载将自动降级为内存分片 Blob 合并'
+                }
+              >
+                <HardDrive className="h-3 w-3" />
+                {fsAccessSupported ? '流式直写硬盘就绪 (20GB+)' : 'Blob 降级模式'}
+              </span>
+            </div>
+
             <div className="flex items-end gap-2">
               <textarea
                 rows={2}
@@ -891,8 +1175,8 @@ function App() {
                 disabled={!isInRoom || sendingMessage}
                 placeholder={
                   isInRoom
-                    ? '输入群留言（Enter 发送，Shift + Enter 换行）...'
-                    : '请先加入小组房间后再发送消息'
+                    ? '输入群留言（Enter 发送，Shift + Enter 换行），或点击上方按钮/拖拽分享文件与文件夹...'
+                    : '请先加入小组房间后再发送消息或分享文件'
                 }
                 className="min-h-11 flex-1 resize-none rounded-xl border border-neutral-200 px-3 py-2 text-sm outline-none focus:border-emerald-500 disabled:bg-neutral-50 disabled:text-neutral-400"
               />
