@@ -6,6 +6,7 @@ import {
   type PeerInfo,
   type Room,
   type RoomError,
+  type TurnServerConfig,
   type Unsubscribe,
 } from 'trystero'
 import {
@@ -61,6 +62,10 @@ export interface JoinRoomOptions {
   relayUrls?: string[]
   /** 可选同时连接的 Relay 冗余数量（默认 6） */
   relayRedundancy?: number
+  /** 可选自定义 WebRTC RTCConfiguration（如覆盖默认 STUN/ICE 服务器） */
+  rtcConfig?: RTCConfiguration
+  /** 可选追加的自定义 STUN/TURN 节点配置 */
+  turnConfig?: TurnServerConfig[]
 }
 
 export interface SendChatMessageOptions {
@@ -564,6 +569,8 @@ export class P2PRoomService {
         password: credentials.roomPassword,
         identity: 'none',
         relayConfig,
+        ...(options?.rtcConfig ? { rtcConfig: options.rtcConfig } : {}),
+        ...(options?.turnConfig?.length ? { turnConfig: options.turnConfig } : {}),
       },
       credentials.roomId,
     )

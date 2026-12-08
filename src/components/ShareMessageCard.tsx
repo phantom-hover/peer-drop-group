@@ -6,6 +6,12 @@ import {
   ChevronRight,
   Download,
   File as FileIcon,
+  FileArchive,
+  FileAudio,
+  FileCode2,
+  FileImage,
+  FileText,
+  FileVideo,
   Folder,
   FolderOpen,
   HardDrive,
@@ -38,6 +44,52 @@ export interface ShareMessageCardProps {
   onCancelBatch: (batchId: string) => void
 }
 
+function renderFileTypeIcon(fileName: string, className: string) {
+  const ext = fileName.includes('.') ? fileName.split('.').pop()?.toLowerCase() ?? '' : ''
+  if (['zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'xz', 'bz2', 'iso', 'dmg'].includes(ext)) {
+    return <FileArchive className={className} />
+  }
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif', 'ico'].includes(ext)) {
+    return <FileImage className={className} />
+  }
+  if (['mp4', 'mkv', 'mov', 'avi', 'webm', 'flv', 'm4v'].includes(ext)) {
+    return <FileVideo className={className} />
+  }
+  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a'].includes(ext)) {
+    return <FileAudio className={className} />
+  }
+  if (
+    [
+      'ts',
+      'tsx',
+      'js',
+      'jsx',
+      'py',
+      'go',
+      'rs',
+      'java',
+      'c',
+      'cpp',
+      'h',
+      'cs',
+      'json',
+      'yaml',
+      'yml',
+      'toml',
+      'html',
+      'css',
+      'sh',
+      'sql',
+    ].includes(ext)
+  ) {
+    return <FileCode2 className={className} />
+  }
+  if (['md', 'txt', 'pdf', 'doc', 'docx', 'csv', 'log'].includes(ext)) {
+    return <FileText className={className} />
+  }
+  return <FileIcon className={className} />
+}
+
 function getTransferStatusMeta(status: TransferStatus): {
   label: string
   badgeClass: string
@@ -54,13 +106,13 @@ function getTransferStatusMeta(status: TransferStatus): {
       return {
         label: '传输中',
         badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        barClass: 'bg-emerald-500',
+        barClass: 'bg-[#07c160]',
       }
     case 'completed':
       return {
         label: '已完成',
         badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        barClass: 'bg-emerald-600',
+        barClass: 'bg-[#07c160]',
       }
     case 'cancelled':
       return {
@@ -70,7 +122,7 @@ function getTransferStatusMeta(status: TransferStatus): {
       }
     case 'error':
       return {
-        label: '传输失败',
+        label: '失败',
         badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
         barClass: 'bg-rose-500',
       }
@@ -82,9 +134,9 @@ function getStorageModeLabel(mode: FileTransferTask['storageMode']): string {
     case 'fs-stream':
       return '磁盘流式直写'
     case 'blob-fallback':
-      return 'Blob 降级下载'
+      return 'Blob 降级'
     case 'sender-disk':
-      return '发送端直传'
+      return '直传上传'
   }
 }
 
@@ -104,11 +156,11 @@ function TaskProgressRow({
   const meta = getTransferStatusMeta(task.status)
   const active = isTransferActive(task.status)
   const directionLabel =
-    task.direction === 'upload' ? `上传给 ${task.peerName}` : `下载自 ${task.peerName}`
+    task.direction === 'upload' ? `发送给 ${task.peerName}` : `接收自 ${task.peerName}`
 
   return (
     <div
-      className={`rounded-lg border border-neutral-200 bg-neutral-50/90 ${
+      className={`rounded-lg border border-neutral-200/80 bg-neutral-50/90 ${
         compact ? 'mt-1.5 px-2.5 py-1.5' : 'mt-2.5 px-3 py-2'
       }`}
     >
@@ -129,7 +181,7 @@ function TaskProgressRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-neutral-700">
-          <span className="font-semibold text-emerald-700">{task.progress.toFixed(1)}%</span>
+          <span className="font-semibold text-[#059c4d]">{task.progress.toFixed(1)}%</span>
           {active && (
             <span className="font-semibold text-neutral-900">
               {formatSpeedMBps(task.speedMBps)}
@@ -163,7 +215,7 @@ function TaskProgressRow({
         </span>
         {active && (
           <span>
-            速率 {formatSpeedMBps(task.speedMBps)} · 剩余 {formatEta(task.etaSeconds)}
+            {formatSpeedMBps(task.speedMBps)} · 预计剩余 {formatEta(task.etaSeconds)}
           </span>
         )}
         {task.status === 'error' && task.error && (
@@ -204,7 +256,7 @@ function TreeNodeRow({
     return (
       <div>
         <div
-          className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-neutral-100/80"
+          className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-neutral-100/80"
           style={{ paddingLeft: `${depth * 14 + 8}px` }}
         >
           <button
@@ -223,7 +275,7 @@ function TreeNodeRow({
               <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
             )}
             <span className="truncate text-xs font-medium text-neutral-800">{node.name}</span>
-            <span className="shrink-0 text-[10px] text-neutral-400">
+            <span className="shrink-0 font-mono text-[10px] text-neutral-400">
               ({childCount} 项 · {formatByteSize(node.size)})
             </span>
           </button>
@@ -233,8 +285,8 @@ function TreeNodeRow({
               type="button"
               disabled={!isOwnerOnline}
               onClick={() => onDownloadFolder(shareId, node.id)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45"
-              title={isOwnerOnline ? '下载此子文件夹' : '分享方不在线'}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:border-[#07c160]/40 hover:text-[#059c4d] disabled:cursor-not-allowed disabled:opacity-45"
+              title={isOwnerOnline ? '批量下载此子目录' : '分享方不在线'}
             >
               <Download className="h-3 w-3" />
               下载目录
@@ -277,12 +329,12 @@ function TreeNodeRow({
 
   return (
     <div
-      className="rounded-lg px-2 py-1.5 hover:bg-neutral-50"
+      className="rounded-lg px-2 py-1.5 transition-colors hover:bg-white/90"
       style={{ paddingLeft: `${depth * 14 + 12}px` }}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <FileIcon className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          {renderFileTypeIcon(node.name, 'h-3.5 w-3.5 shrink-0 text-[#07c160]')}
           <span className="truncate text-xs text-neutral-800" title={node.relativePath}>
             {node.name}
           </span>
@@ -307,7 +359,7 @@ function TreeNodeRow({
                 type="button"
                 disabled={!isOwnerOnline}
                 onClick={() => onDownloadFile(shareId, node.id)}
-                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-md bg-[#07c160] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#06ad56] disabled:cursor-not-allowed disabled:opacity-45"
                 title={isOwnerOnline ? '按需 P2P 直传下载此文件' : '分享方不在线'}
               >
                 <Download className="h-3 w-3" />
@@ -344,7 +396,7 @@ export function ShareMessageCard({
 }: ShareMessageCardProps) {
   const isDirectory = manifest?.root.type === 'directory'
   const [treeExpanded, setTreeExpanded] = useState(
-    () => (manifest?.totalFiles ?? 0) <= 12,
+    () => (manifest?.totalFiles ?? 0) <= 10,
   )
 
   const fsSupported = useMemo(() => isFileSystemAccessSupported(), [])
@@ -372,15 +424,15 @@ export function ShareMessageCard({
   // 历史记录中找不到活跃清单（分享方离线或页面已刷新）
   if (!manifest) {
     return (
-      <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white px-3.5 py-3 text-left text-neutral-700 shadow-xs">
+      <div className="w-full max-w-md rounded-xl border border-neutral-200/90 bg-white px-3.5 py-3 text-left text-neutral-700 shadow-2xs">
         <div className="flex items-start gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-400">
-            <Folder className="h-4 w-4" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-neutral-400">
+            <Folder className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-neutral-800 break-words">{message.content}</p>
+            <p className="text-xs font-medium break-words text-neutral-800">{message.content}</p>
             <p className="mt-1 text-[11px] text-neutral-400">
-              文件直传会话未就绪或分享方已离线，待分享方在线同步清单后可下载。
+              直传会话暂不可用（分享方已离线或刷新页面），待对方重新上线同步后可拉取。
             </p>
           </div>
         </div>
@@ -409,49 +461,53 @@ export function ShareMessageCard({
     !isSelf && !fsSupported && manifest.totalBytes >= BLOB_FALLBACK_WARNING_BYTES
 
   return (
-    <div className="w-full min-w-72 max-w-lg rounded-2xl border border-neutral-200 bg-white p-3.5 text-left text-neutral-900 shadow-xs">
-      {/* 头部：文件/文件夹图标、元数据与主操作按钮 */}
+    <div className="w-full min-w-[280px] max-w-[460px] rounded-xl border border-neutral-200/90 bg-white p-3.5 text-left text-neutral-900 shadow-2xs">
+      {/* 头部：图标、名称、大小与主操作按钮 */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
               isDirectory
-                ? 'bg-amber-50 text-amber-600 border border-amber-200/80'
-                : 'bg-emerald-50 text-emerald-600 border border-emerald-200/80'
+                ? 'border-amber-200/80 bg-amber-50 text-amber-600'
+                : 'border-emerald-200/80 bg-emerald-50 text-[#07c160]'
             }`}
           >
-            {isDirectory ? <Folder className="h-5 w-5" /> : <FileIcon className="h-5 w-5" />}
+            {isDirectory ? (
+              <Folder className="h-5 w-5" />
+            ) : (
+              renderFileTypeIcon(manifest.rootName, 'h-5 w-5')
+            )}
           </div>
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span
-                className="truncate text-sm font-semibold text-neutral-900"
+                className="truncate text-[13px] font-semibold text-neutral-900"
                 title={manifest.rootName}
               >
                 {manifest.rootName}
               </span>
               {isSelf ? (
-                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-200">
+                <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                   我分享的
                 </span>
               ) : isOwnerOnline ? (
-                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-200">
-                  可 P2P 直传
+                <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                  P2P 在线
                 </span>
               ) : (
-                <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 border border-neutral-200">
+                <span className="rounded border border-neutral-200 bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-neutral-500">
                   分享方离线
                 </span>
               )}
             </div>
 
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-500">
               <span className="font-mono font-medium text-neutral-700">
                 {formatByteSize(manifest.totalBytes)}
               </span>
               <span>·</span>
-              <span>{isDirectory ? `共 ${manifest.totalFiles} 个文件` : '单文件直传'}</span>
+              <span>{isDirectory ? `${manifest.totalFiles} 个文件` : '单文件直传'}</span>
               {!isSelf && (
                 <>
                   <span>·</span>
@@ -467,8 +523,9 @@ export function ShareMessageCard({
 
         {/* 右上角主下载/取消按钮 */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {!isSelf && singleFileNode && (
-            activeSingleDownload ? (
+          {!isSelf &&
+            singleFileNode &&
+            (activeSingleDownload ? (
               <button
                 type="button"
                 onClick={() => onCancelTransfer(activeSingleDownload.transferId)}
@@ -482,16 +539,16 @@ export function ShareMessageCard({
                 type="button"
                 disabled={!isOwnerOnline}
                 onClick={() => onDownloadFile(manifest.shareId, singleFileNode.id)}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#07c160] px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#06ad56] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Download className="h-3.5 w-3.5" />
                 {latestSingleDownload?.status === 'completed' ? '重新下载' : '下载'}
               </button>
-            )
-          )}
+            ))}
 
-          {!isSelf && isDirectory && (
-            activeRootBatch ? (
+          {!isSelf &&
+            isDirectory &&
+            (activeRootBatch ? (
               <button
                 type="button"
                 onClick={() => onCancelBatch(activeRootBatch.batchId)}
@@ -505,13 +562,12 @@ export function ShareMessageCard({
                 type="button"
                 disabled={!isOwnerOnline}
                 onClick={() => onDownloadFolder(manifest.shareId)}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-lg bg-[#07c160] px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#06ad56] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载文件夹
+                批量下载
               </button>
-            )
-          )}
+            ))}
         </div>
       </div>
 
@@ -520,15 +576,15 @@ export function ShareMessageCard({
         <div className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
           <span>
-            当前浏览器不支持 File System Access API，将自动使用 Blob 内存降级下载；大于 512MB
-            的文件建议使用 Chrome / Edge 硬盘流式直写。
+            当前浏览器不支持 File System Access API，将自动降级为 Blob 内存缓存；超过 512MB
+            的文件建议使用 Chrome / Edge 流式直写硬盘。
           </span>
         </div>
       )}
 
       {/* 文件夹批量下载总进度条 */}
       {isDirectory && latestBatch && (
-        <div className="mt-2.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2">
+        <div className="mt-2.5 rounded-lg border border-neutral-200/80 bg-neutral-50 px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5">
               <span
@@ -540,12 +596,12 @@ export function ShareMessageCard({
                 {getTransferStatusMeta(latestBatch.status).label}
               </span>
               <span className="font-medium text-neutral-700">
-                批量进度：{latestBatch.completedFiles}/{latestBatch.totalFiles} 个文件
+                批量下载：{latestBatch.completedFiles}/{latestBatch.totalFiles} 个文件
               </span>
             </div>
 
             <div className="flex items-center gap-2 font-mono text-[11px]">
-              <span className="font-semibold text-emerald-700">
+              <span className="font-semibold text-[#059c4d]">
                 {latestBatch.progress.toFixed(1)}%
               </span>
               {isTransferActive(latestBatch.status) && (
@@ -579,7 +635,7 @@ export function ShareMessageCard({
               {formatByteSize(latestBatch.totalBytes)}
             </span>
             {latestBatch.currentFileName && isTransferActive(latestBatch.status) && (
-              <span className="truncate">正在接收：{latestBatch.currentFileName}</span>
+              <span className="max-w-48 truncate">正在接收：{latestBatch.currentFileName}</span>
             )}
             {latestBatch.status === 'error' && latestBatch.error && (
               <span className="text-rose-600">{latestBatch.error}</span>
@@ -588,19 +644,19 @@ export function ShareMessageCard({
         </div>
       )}
 
-      {/* 单文件传输进度与速率展示（接收方显示下载，分享方显示实时上传） */}
+      {/* 单文件传输进度与速率展示 */}
       {singleFileNode &&
         visibleSingleTasks.map((task) => (
           <TaskProgressRow key={task.transferId} task={task} onCancel={onCancelTransfer} />
         ))}
 
-      {/* 文件夹可展开目录树 */}
+      {/* 文件夹可折叠/展开树形目录 */}
       {isDirectory && (
         <div className="mt-2.5 border-t border-neutral-100 pt-2">
           <button
             type="button"
             onClick={() => setTreeExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 hover:text-neutral-900"
+            className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 transition-colors hover:text-neutral-900"
           >
             {treeExpanded ? (
               <ChevronDown className="h-3.5 w-3.5" />
@@ -608,12 +664,12 @@ export function ShareMessageCard({
               <ChevronRight className="h-3.5 w-3.5" />
             )}
             {treeExpanded
-              ? `收起文件目录（${manifest.totalFiles} 个文件）`
-              : `展开文件目录（${manifest.totalFiles} 个文件）`}
+              ? `折叠目录树（${manifest.totalFiles} 个文件）`
+              : `展开目录树（${manifest.totalFiles} 个文件）`}
           </button>
 
           {treeExpanded && manifest.root.children && (
-            <div className="mt-2 max-h-72 space-y-0.5 overflow-y-auto rounded-xl border border-neutral-100 bg-neutral-50/50 p-1.5">
+            <div className="mt-2 max-h-72 space-y-0.5 overflow-y-auto rounded-xl border border-neutral-200/70 bg-neutral-50/70 p-1.5">
               {manifest.root.children.map((child) => (
                 <TreeNodeRow
                   key={child.id}
